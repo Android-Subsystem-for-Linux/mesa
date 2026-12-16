@@ -73,6 +73,10 @@
 #include "vk_semaphore.h"
 #include "vk_ycbcr_conversion.h"
 #include "vulkan/wsi/wsi_common.h"
+#if defined(LINUX_GUEST_BUILD)
+#include "util/u_sync_provider.h"
+#include "vk_drm_syncobj.h"
+#endif
 
 #ifdef VK_USE_PLATFORM_ANDROID_KHR
 #include <android/hardware_buffer.h>
@@ -327,6 +331,10 @@ struct gfxstream_vk_physical_device {
 
     struct gfxstream_vk_instance* instance;
     struct wsi_device wsi_device;
+#if defined(LINUX_GUEST_BUILD)
+    struct util_sync_provider* sync_provider;
+    struct vk_sync_type syncobj_type;
+#endif
     const struct vk_sync_type* sync_types[2];
     bool doImageDrmFormatModifierEmulation;
     std::vector<std::pair<VkFormat, VkFormatProperties>> yuv_format_properties;
@@ -362,6 +370,15 @@ struct gfxstream_vk_device {
     simple_mtx_t memory_mtx;
     struct list_head device_memories;
     std::vector<std::pair<uint32_t, std::weak_ptr<gfxstream::vk::CoherentMemory>>> coherent_pools;
+#if defined(LINUX_GUEST_BUILD)
+    struct ExportFenceSlot {
+        VkFence fence = VK_NULL_HANDLE;
+        uint32_t doneSyncobj = 0;
+    };
+    bool hostTimelineSemaphoreEnabled = false;
+    std::mutex exportFencePoolMutex;
+    std::vector<ExportFenceSlot> exportFencePool;
+#endif
 };
 VK_DEFINE_HANDLE_CASTS(gfxstream_vk_device, base.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
 GFXSTREAM_DECLARE_VK_OBJECT_DEVICE_ROOT(gfxstream_vk_device, VkDevice)
@@ -457,6 +474,9 @@ struct gfxstream_vk_semaphore {
     zx_koid_t eventKoid;
     std::optional<int> syncFd;
     bool isTimeline;
+#if defined(LINUX_GUEST_BUILD)
+    uint32_t drmSyncobjHandle;
+#endif
 };
 VK_DEFINE_NONDISP_HANDLE_CASTS(gfxstream_vk_semaphore, base.base, VkSemaphore,
                                VK_OBJECT_TYPE_SEMAPHORE)
@@ -517,6 +537,9 @@ struct gfxstream_vk_device_memory {
 #endif
     gfxstream::vk::CoherentMemorySuballocation coherentSuballocation;
     VirtGpuResourcePtr blobPtr;
+#if defined(LINUX_GUEST_BUILD)
+    int syncDmabufFd;
+#endif
 };
 VK_DEFINE_NONDISP_HANDLE_CASTS(gfxstream_vk_device_memory, base.base, VkDeviceMemory,
                                VK_OBJECT_TYPE_DEVICE_MEMORY)

@@ -282,9 +282,33 @@ static VkResult gfxstream_vk_physical_device_init(
         physical_device->base.supported_extensions.EXT_physical_device_drm = true;
     }
 
+#if defined(LINUX_GUEST_BUILD)
+    int drm_fd = -1;
+    if (virtGpu) {
+        drm_fd = static_cast<int>(virtGpu->getDeviceHandle());
+    }
+    physical_device->sync_provider = (drm_fd >= 0) ? util_sync_provider_drm(drm_fd) : NULL;
+    if (physical_device->sync_provider) {
+        physical_device->syncobj_type =
+            vk_drm_syncobj_get_type_from_provider(physical_device->sync_provider);
+        if (physical_device->syncobj_type.features != 0) {
+            physical_device->sync_types[0] = &physical_device->syncobj_type;
+            physical_device->sync_types[1] = NULL;
+        } else {
+            physical_device->sync_provider->finalize(physical_device->sync_provider);
+            physical_device->sync_provider = NULL;
+            physical_device->sync_types[0] = &vk_sync_dummy_type;
+            physical_device->sync_types[1] = NULL;
+        }
+    } else {
+        physical_device->sync_types[0] = &vk_sync_dummy_type;
+        physical_device->sync_types[1] = NULL;
+    }
+#else
     // Note: Must use dummy_sync for correct sync object path in WSI operations
     physical_device->sync_types[0] = &vk_sync_dummy_type;
     physical_device->sync_types[1] = NULL;
+#endif
     physical_device->base.supported_sync_types = physical_device->sync_types;
 
     result = gfxstream_vk_wsi_init(physical_device);
@@ -300,6 +324,13 @@ static void gfxstream_vk_destroy_physical_device(struct vk_physical_device* phys
             ? gfxstream_vk_instance_to_handle(gfxstream_physical_device->instance)
             : VK_NULL_HANDLE;
     gfxstream_vk_wsi_finish(gfxstream_physical_device);
+#if defined(LINUX_GUEST_BUILD)
+    if (gfxstream_physical_device->sync_provider) {
+        gfxstream_physical_device->sync_provider->finalize(
+            gfxstream_physical_device->sync_provider);
+        gfxstream_physical_device->sync_provider = NULL;
+    }
+#endif
     delete_gfxstream_vk_physical_device(instance, handle, nullptr);
 }
 
@@ -800,6 +831,22 @@ VkResult gfxstream_vk_CreateDevice(VkPhysicalDevice physicalDevice,
         *pDevice = VK_NULL_HANDLE;
         return result;
     }
+
+#if defined(LINUX_GUEST_BUILD)
+    if (gfxstream_physicalDevice->sync_provider) {
+        gfxstream_device->base.sync = gfxstream_physicalDevice->sync_provider->clone(
+            gfxstream_physicalDevice->sync_provider);
+        if (!gfxstream_device->base.sync) {
+            vk_foreach_queue_safe(queue, &gfxstream_device->base) {
+                gfxstream_vk_queue_fini((struct gfxstream_vk_queue*)queue);
+            }
+            gfxstream_vk_device_queue_family_fini(gfxstream_device);
+            vkEnc->vkDestroyDevice(*pDevice, pAllocator, true /* do lock */);
+            *pDevice = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    }
+#endif
 
     return VK_SUCCESS;
 }

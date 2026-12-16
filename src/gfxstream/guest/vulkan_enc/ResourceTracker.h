@@ -251,6 +251,12 @@ class ResourceTracker {
                                   const VkAllocationCallbacks* pAllocator, VkSemaphore* pSemaphore);
     void on_vkDestroySemaphore(void* context, VkDevice device, VkSemaphore semaphore,
                                const VkAllocationCallbacks* pAllocator);
+    VkResult on_vkGetSemaphoreCounterValue(void* context, VkResult input_result, VkDevice device,
+                                           VkSemaphore semaphore, uint64_t* pValue);
+    VkResult on_vkWaitSemaphores(void* context, VkResult input_result, VkDevice device,
+                                 const VkSemaphoreWaitInfo* pWaitInfo, uint64_t timeout);
+    VkResult on_vkSignalSemaphore(void* context, VkResult input_result, VkDevice device,
+                                  const VkSemaphoreSignalInfo* pSignalInfo);
     VkResult on_vkGetSemaphoreFdKHR(void* context, VkResult, VkDevice device,
                                     const VkSemaphoreGetFdInfoKHR* pGetFdInfo, int* pFd);
     VkResult on_vkImportSemaphoreFdKHR(void* context, VkResult, VkDevice device,
@@ -261,6 +267,9 @@ class ResourceTracker {
 
     VkResult on_vkQueueSubmit2(void* context, VkResult input_result, VkQueue queue,
                                uint32_t submitCount, const VkSubmitInfo2* pSubmits, VkFence fence);
+    VkResult on_vkQueueSubmit2KHR(void* context, VkResult input_result, VkQueue queue,
+                                  uint32_t submitCount, const VkSubmitInfo2* pSubmits,
+                                  VkFence fence);
 
     VkResult on_vkQueueWaitIdle(void* context, VkResult input_result, VkQueue queue);
 
@@ -767,6 +776,15 @@ class ResourceTracker {
     void transformImageMemoryRequirementsForGuest(VkImage image, VkMemoryRequirements* reqs);
     CoherentMemoryPtr freeCoherentMemory(VkDevice device, VkDeviceMemory memory,
                                          const VkAllocationCallbacks* pAllocator);
+    VkResult syncMappedMemoryRanges(void* context, VkDevice device, uint32_t memoryRangeCount,
+                                    const VkMappedMemoryRange* pMemoryRanges, bool isFlush);
+#ifdef LINUX_GUEST_BUILD
+    VkResult acquireExportFence(void* context, VkDevice device,
+                                VkFence& outFence, uint32_t& outDoneSyncobj);
+    void releaseExportFence(VkDevice device, VkFence fence, uint32_t doneSyncobj);
+    void destroyExportFenceSlot(void* context, VkDevice device, VkFence fence,
+                                uint32_t doneSyncobj, bool doLock);
+#endif
 
     void EmitGuestAndHostTraceMarker(VkEncoder* encoder);
 

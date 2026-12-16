@@ -565,6 +565,9 @@ VkDeviceMemory create_gfxstream_vk_device_memory(VkDevice device,
     res->device = device;
     res->vmoHandle = ZX_HANDLE_INVALID;
     res->importedFd = -1;
+#if defined(LINUX_GUEST_BUILD)
+    res->syncDmabufFd = -1;
+#endif
     res->common.underlying = underlying;
     if (dev) {
         simple_mtx_lock(&dev->memory_mtx);

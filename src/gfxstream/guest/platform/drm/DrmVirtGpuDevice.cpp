@@ -211,14 +211,13 @@ int32_t DrmVirtGpuDevice::init(int32_t descriptor) {
         mCaps.params[i] = params[i].value;
     }
 
+    auto capset = getCapset();
 #if !DETECT_OS_ANDROID
-    if ((mCaps.params[kParamSupportedCapsetIds] & (1 << VIRTGPU_DRM_CAPSET_GFXSTREAM_VULKAN)) ==
-        0) {
+    if (capset != kCapsetNone &&
+        (mCaps.params[kParamSupportedCapsetIds] & (1ULL << static_cast<uint32_t>(capset))) == 0) {
         return -EINVAL;
     }
 #endif
-
-    auto capset = getCapset();
     if (capset != kCapsetNone) {
         get_caps.cap_set_id = static_cast<uint32_t>(capset);
         switch (capset) {
@@ -255,6 +254,16 @@ int32_t DrmVirtGpuDevice::init(int32_t descriptor) {
     os_get_page_size(&guest_page_size);
     mCaps.vulkanCapset.blobAlignment =
         std::max((uint32_t)guest_page_size, mCaps.vulkanCapset.blobAlignment);
+    if (!mCaps.glesCapset.blobAlignment) {
+        mCaps.glesCapset.blobAlignment = 4096;
+    }
+    mCaps.glesCapset.blobAlignment =
+        std::max((uint32_t)guest_page_size, mCaps.glesCapset.blobAlignment);
+    if (!mCaps.composerCapset.blobAlignment) {
+        mCaps.composerCapset.blobAlignment = 4096;
+    }
+    mCaps.composerCapset.blobAlignment =
+        std::max((uint32_t)guest_page_size, mCaps.composerCapset.blobAlignment);
 
     ctx_set_params[0].param = VIRTGPU_CONTEXT_PARAM_NUM_RINGS;
     ctx_set_params[0].value = 2;
@@ -274,7 +283,7 @@ int32_t DrmVirtGpuDevice::init(int32_t descriptor) {
 
     init.ctx_set_params = (uint64_t)(uintptr_t)&ctx_set_params[0];
     ret = drmIoctl(mDeviceHandle, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &init);
-    if (ret) {
+    if (ret && !(descriptor >= 0 && capset == kCapsetNone && errno == EEXIST)) {
         mesa_loge("DRM_IOCTL_VIRTGPU_CONTEXT_INIT failed with %s, continuing without context...",
                   strerror(errno));
     }

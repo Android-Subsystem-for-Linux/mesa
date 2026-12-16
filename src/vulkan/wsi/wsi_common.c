@@ -2480,9 +2480,13 @@ wsi_common_queue_present(const struct wsi_device *wsi,
       uint32_t image_index = pPresentInfo->pImageIndices[i];
 
       if (swapchain->fences[image_index] == VK_NULL_HANDLE) {
+         const VkExportFenceCreateInfo export_fence_info = {
+            .sType = VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+         };
          const VkFenceCreateInfo fence_info = {
             .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-            .pNext = NULL,
+            .pNext = swapchain->image_info.explicit_sync ? &export_fence_info : NULL,
          };
          results[i] = wsi->CreateFence(vk_device_to_handle(dev), &fence_info,
                                        &swapchain->alloc,
