@@ -801,6 +801,12 @@ loader_get_driver_for_fd(int fd)
    driver = loader_get_pci_driver(fd);
    if (!driver)
       driver = loader_get_kernel_driver_name(fd);
+#if defined(HAVE_ZINK) && !defined(GALLIUM_VIRGL)
+   if (driver && strcmp(driver, "virtio_gpu") == 0) {
+      free(driver);
+      driver = strdup("zink");
+   }
+#endif
 
    return driver;
 }

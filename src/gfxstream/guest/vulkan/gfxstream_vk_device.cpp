@@ -19,6 +19,9 @@
 #include "vk_common_entrypoints.h"
 #include "vk_sync_dummy.h"
 #include "vk_util.h"
+#if defined(LINUX_GUEST_BUILD)
+#include "VirtGpu.h"
+#endif
 
 uint32_t gSeqno = 0;
 uint32_t gNoRenderControlEnc = 0;
@@ -229,9 +232,33 @@ static VkResult gfxstream_vk_physical_device_init(
         physical_device->doImageDrmFormatModifierEmulation = false;
     }
 
+#if defined(LINUX_GUEST_BUILD)
+    int drm_fd = -1;
+    if (VirtGpuDevice* gpu = VirtGpuDevice::getInstance()) {
+        drm_fd = static_cast<int>(gpu->getDeviceHandle());
+    }
+    physical_device->sync_provider = (drm_fd >= 0) ? util_sync_provider_drm(drm_fd) : NULL;
+    if (physical_device->sync_provider) {
+        physical_device->syncobj_type =
+            vk_drm_syncobj_get_type_from_provider(physical_device->sync_provider);
+        if (physical_device->syncobj_type.features != 0) {
+            physical_device->sync_types[0] = &physical_device->syncobj_type;
+            physical_device->sync_types[1] = NULL;
+        } else {
+            physical_device->sync_provider->finalize(physical_device->sync_provider);
+            physical_device->sync_provider = NULL;
+            physical_device->sync_types[0] = &vk_sync_dummy_type;
+            physical_device->sync_types[1] = NULL;
+        }
+    } else {
+        physical_device->sync_types[0] = &vk_sync_dummy_type;
+        physical_device->sync_types[1] = NULL;
+    }
+#else
     // Note: Must use dummy_sync for correct sync object path in WSI operations
     physical_device->sync_types[0] = &vk_sync_dummy_type;
     physical_device->sync_types[1] = NULL;
+#endif
     physical_device->base.supported_sync_types = physical_device->sync_types;
 
     result = gfxstream_vk_wsi_init(physical_device);
@@ -243,6 +270,13 @@ static void gfxstream_vk_destroy_physical_device(struct vk_physical_device* phys
     auto* gfxstream_physical_device = (struct gfxstream_vk_physical_device*)physical_device;
     VkPhysicalDevice handle = gfxstream_vk_physical_device_to_handle(gfxstream_physical_device);
     gfxstream_vk_wsi_finish(gfxstream_physical_device);
+#if defined(LINUX_GUEST_BUILD)
+    if (gfxstream_physical_device->sync_provider) {
+        gfxstream_physical_device->sync_provider->finalize(
+            gfxstream_physical_device->sync_provider);
+        gfxstream_physical_device->sync_provider = NULL;
+    }
+#endif
     gfxstream::vk::ResourceTracker::get()->unregister_VkPhysicalDevice(handle);
     delete_gfxstream_vk_physical_device(handle);
 }
@@ -664,6 +698,22 @@ VkResult gfxstream_vk_CreateDevice(VkPhysicalDevice physicalDevice,
         return result;
     }
 
+#if defined(LINUX_GUEST_BUILD)
+    if (gfxstream_physicalDevice->sync_provider) {
+        gfxstream_device->base.sync = gfxstream_physicalDevice->sync_provider->clone(
+            gfxstream_physicalDevice->sync_provider);
+        if (!gfxstream_device->base.sync) {
+            vk_foreach_queue_safe(queue, &gfxstream_device->base) {
+                gfxstream_vk_queue_fini((struct gfxstream_vk_queue*)queue);
+            }
+            gfxstream_vk_device_queue_family_fini(gfxstream_device);
+            vkEnc->vkDestroyDevice(*pDevice, pAllocator, true /* do lock */);
+            *pDevice = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    }
+#endif
+
     return VK_SUCCESS;
 }
 
@@ -716,6 +766,23 @@ VkResult gfxstream_vk_AllocateMemory(VkDevice device, const VkMemoryAllocateInfo
             vkEnc, VK_SUCCESS, device, pAllocateInfo, pAllocator, pMemory);
     }
     return vkAllocateMemory_VkResult_return;
+}
+
+VkResult gfxstream_vk_FlushMappedMemoryRanges(VkDevice device, uint32_t memoryRangeCount,
+                                              const VkMappedMemoryRange* pMemoryRanges) {
+    MESA_TRACE_SCOPE("vkFlushMappedMemoryRanges");
+    auto vkEnc = gfxstream::vk::ResourceTracker::getThreadLocalEncoder();
+    auto resources = gfxstream::vk::ResourceTracker::get();
+    return resources->on_vkFlushMappedMemoryRanges(vkEnc, device, memoryRangeCount, pMemoryRanges);
+}
+
+VkResult gfxstream_vk_InvalidateMappedMemoryRanges(VkDevice device, uint32_t memoryRangeCount,
+                                                   const VkMappedMemoryRange* pMemoryRanges) {
+    MESA_TRACE_SCOPE("vkInvalidateMappedMemoryRanges");
+    auto vkEnc = gfxstream::vk::ResourceTracker::getThreadLocalEncoder();
+    auto resources = gfxstream::vk::ResourceTracker::get();
+    return resources->on_vkInvalidateMappedMemoryRanges(vkEnc, device, memoryRangeCount,
+                                                        pMemoryRanges);
 }
 
 VkResult gfxstream_vk_EnumerateInstanceLayerProperties(uint32_t* pPropertyCount,

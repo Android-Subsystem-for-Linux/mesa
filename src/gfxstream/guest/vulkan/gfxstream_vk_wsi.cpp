@@ -33,6 +33,13 @@ VkResult gfxstream_vk_wsi_init(struct gfxstream_vk_physical_device* physical_dev
     physical_device->wsi_device.supports_modifiers = true;
     // Support wsi_image_create_info::scanout
     physical_device->wsi_device.supports_scanout = true;
+#if defined(LINUX_GUEST_BUILD)
+    // Enable Mesa WSI wp_linux_drm_syncobj_v1 via guest DRM syncobj timelines
+    // even when the host Vulkan GPU is 1.1 without VK_KHR_timeline_semaphore.
+    if (physical_device->sync_provider) {
+        physical_device->wsi_device.has_timeline_semaphore = true;
+    }
+#endif
 
     physical_device->base.wsi_device = &physical_device->wsi_device;
 

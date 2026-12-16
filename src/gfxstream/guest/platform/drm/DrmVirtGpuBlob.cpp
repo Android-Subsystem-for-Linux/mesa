@@ -25,7 +25,11 @@
 // internal to this implementation. Otherwise, a GEM handle which is active in another Vulkan object
 // in the same process, may be erroneously closed in the desctructor of one of the shared ptrs.
 static std::mutex sDrmObjectRefMutex;
-static std::unordered_map<uint32_t, int> sDrmObjectRefMap;
+static std::unordered_map<uint64_t, int> sDrmObjectRefMap;
+
+static uint64_t drmObjectRefKey(int64_t deviceHandle, uint32_t blobHandle) {
+    return (static_cast<uint64_t>(static_cast<uint32_t>(deviceHandle)) << 32) | blobHandle;
+}
 
 DrmVirtGpuResource::DrmVirtGpuResource(int64_t deviceHandle, uint32_t blobHandle,
                                        uint32_t resourceHandle, uint64_t size)
@@ -34,9 +38,10 @@ DrmVirtGpuResource::DrmVirtGpuResource(int64_t deviceHandle, uint32_t blobHandle
       mResourceHandle(resourceHandle),
       mSize(size) {
     const std::lock_guard<std::mutex> lock(sDrmObjectRefMutex);
-    auto refMapIt = sDrmObjectRefMap.find(blobHandle);
+    const uint64_t key = drmObjectRefKey(deviceHandle, blobHandle);
+    auto refMapIt = sDrmObjectRefMap.find(key);
     if (refMapIt == sDrmObjectRefMap.end()) {
-        sDrmObjectRefMap[blobHandle] = 1;
+        sDrmObjectRefMap[key] = 1;
     } else {
         refMapIt->second++;
     }
@@ -48,7 +53,8 @@ DrmVirtGpuResource::~DrmVirtGpuResource() {
     }
 
     const std::lock_guard<std::mutex> lock(sDrmObjectRefMutex);
-    auto refMapIt = sDrmObjectRefMap.find(mBlobHandle);
+    const uint64_t key = drmObjectRefKey(mDeviceHandle, mBlobHandle);
+    auto refMapIt = sDrmObjectRefMap.find(key);
     if (refMapIt == sDrmObjectRefMap.end()) {
         mesa_logw(
             "DrmVirtGpuResource::~DrmVirtGpuResource() could not find the blobHandle: %d in "

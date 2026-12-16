@@ -57,6 +57,10 @@
 #include "vk_queue.h"
 #include "vk_semaphore.h"
 #include "vulkan/wsi/wsi_common.h"
+#if defined(LINUX_GUEST_BUILD)
+#include "util/u_sync_provider.h"
+#include "vk_drm_syncobj.h"
+#endif
 
 #define GFXSTREAM_DEFAULT_ALIGN 8
 
@@ -101,6 +105,10 @@ struct gfxstream_vk_physical_device {
     struct gfxstream_vk_object_common common;
 
     struct wsi_device wsi_device;
+#if defined(LINUX_GUEST_BUILD)
+    struct util_sync_provider* sync_provider;
+    struct vk_sync_type syncobj_type;
+#endif
     const struct vk_sync_type* sync_types[2];
     bool doImageDrmFormatModifierEmulation;
 };

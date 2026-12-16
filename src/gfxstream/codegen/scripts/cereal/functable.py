@@ -32,8 +32,12 @@ RESOURCE_TRACKER_ENTRIES = [
     "vkGetPhysicalDeviceProperties2KHR",
     "vkCreateSemaphore",
     "vkDestroySemaphore",
+    "vkGetSemaphoreCounterValue",
+    "vkWaitSemaphores",
+    "vkSignalSemaphore",
     "vkQueueSubmit",
     "vkQueueSubmit2",
+    "vkQueueSubmit2KHR",
     "vkQueueWaitIdle",
     "vkImportSemaphoreFdKHR",
     "vkGetSemaphoreFdKHR",
@@ -69,6 +73,7 @@ RESOURCE_TRACKER_ENTRIES = [
     "vkGetPhysicalDeviceExternalFenceProperties",
     "vkGetPhysicalDeviceExternalBufferProperties",
     "vkCreateFence",
+    "vkDestroyFence",
     "vkResetFences",
     "vkImportFenceFdKHR",
     "vkGetFenceFdKHR",
@@ -143,6 +148,8 @@ NON_AUTOGEN_ENTRYPOINTS = [
     # Special cases to handle struct translations in the pNext chain
     # TODO: Make a codegen module (use deepcopy as reference) to make this more robust
     "vkAllocateMemory",
+    "vkFlushMappedMemoryRanges",
+    "vkInvalidateMappedMemoryRanges",
     "vkUpdateDescriptorSets",
 
     # Use vk_common_* entrypoints; usually just dispatches to the "vk*2()" API variant
