@@ -363,6 +363,8 @@ bool ring_buffer_wait_write(const struct ring_buffer* r, const struct ring_buffe
     while (!can_write) {
 #ifdef __x86_64
         _mm_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
 #endif
         curr_wait_us = ring_buffer_curr_us() - start_us;
 
@@ -392,9 +394,10 @@ bool ring_buffer_wait_read(const struct ring_buffer* r, const struct ring_buffer
     bool can_read = v ? ring_buffer_view_can_read(r, v, bytes) : ring_buffer_can_read(r, bytes);
 
     while (!can_read) {
-        // TODO(bohu): find aarch64 equivalent
 #ifdef __x86_64
         _mm_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
 #endif
         curr_wait_us = ring_buffer_curr_us() - start_us;
 
@@ -479,6 +482,8 @@ uint32_t ring_buffer_read_fully_with_abort(struct ring_buffer* r, struct ring_bu
     while (processed < bytes) {
 #ifdef __x86_64
         _mm_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
 #endif
         if (bytes - processed < candidate_step) {
             candidate_step = bytes - processed;

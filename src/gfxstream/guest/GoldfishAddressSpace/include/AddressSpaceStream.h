@@ -35,6 +35,9 @@ class AddressSpaceStream : public IOStream {
 
    private:
     bool isInError() const;
+    bool isHostExited() const;
+    void maybeNotifyHost();
+    int writeFullyLarge(const void* buf, size_t size);
     ssize_t speculativeRead(unsigned char* readBuffer, size_t trySize);
     void notifyAvailable();
     uint32_t getRelativeBufferPos(uint32_t pos);

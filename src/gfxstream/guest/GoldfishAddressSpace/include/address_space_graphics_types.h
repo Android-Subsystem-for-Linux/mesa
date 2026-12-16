@@ -145,6 +145,29 @@ static inline struct asg_context asg_context_create(char* ring_storage, char* bu
     return res;
 }
 
+// Attaches to ring storage already initialized by the host without mutating shared ring headers
+// or config fields (avoids racing with an already-started host RenderThread).
+static inline struct asg_context asg_context_attach(char* ring_storage, char* buffer,
+                                                    uint32_t buffer_size) {
+    struct asg_context res;
+
+    res.to_host = reinterpret_cast<struct ring_buffer*>(ring_storage +
+                                                        offsetof(struct asg_ring_storage, to_host));
+    res.to_host_large_xfer.ring = reinterpret_cast<struct ring_buffer*>(
+        ring_storage + offsetof(struct asg_ring_storage, to_host_large_xfer));
+    res.from_host_large_xfer.ring = reinterpret_cast<struct ring_buffer*>(
+        ring_storage + offsetof(struct asg_ring_storage, from_host_large_xfer));
+
+    res.buffer = buffer;
+    res.host_state = reinterpret_cast<asg_host_state*>(&res.to_host->state);
+    res.ring_config = reinterpret_cast<asg_ring_config*>(res.to_host->config);
+
+    ring_buffer_init_view_only(&res.to_host_large_xfer.view, (uint8_t*)res.buffer, buffer_size);
+    ring_buffer_init_view_only(&res.from_host_large_xfer.view, (uint8_t*)res.buffer, buffer_size);
+
+    return res;
+}
+
 // During operation, the guest sends commands and data over the auxiliary
 // buffer while using the |to_host| ring to communicate what parts of the auxiliary
 // buffer is outstanding traffic needing to be consumed by the host.
