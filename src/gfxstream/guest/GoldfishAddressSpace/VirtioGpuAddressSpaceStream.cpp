@@ -126,11 +126,21 @@ AddressSpaceStream* createVirtioGpuAddressSpaceStream(enum VirtGpuCapset capset)
     blobAddr = reinterpret_cast<char*>(blobMapping->asRawPtr());
 
     bufferPtr = blobAddr + sizeof(struct asg_ring_storage);
-    struct asg_context context = asg_context_create(blobAddr, bufferPtr, bufferSize);
-
-    context.ring_config->transfer_mode = 1;
-    context.ring_config->host_consumed_pos = 0;
-    context.ring_config->guest_write_pos = 0;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    auto* toHost = reinterpret_cast<struct ring_buffer*>(
+        blobAddr + offsetof(struct asg_ring_storage, to_host));
+    auto* ringConfig = reinterpret_cast<struct asg_ring_config*>(toHost->config);
+    const uint32_t hostBufferSize =
+        __atomic_load_n(&ringConfig->buffer_size, __ATOMIC_ACQUIRE);
+    const uint32_t hostFlushInterval =
+        __atomic_load_n(&ringConfig->flush_interval, __ATOMIC_ACQUIRE);
+    if (hostBufferSize == 0 || hostFlushInterval == 0 || hostBufferSize > bufferSize ||
+        hostFlushInterval > hostBufferSize) {
+        mesa_loge("Invalid host ASG ring config: buffer_size=%u flush_interval=%u (alloc=%u)",
+                  hostBufferSize, hostFlushInterval, bufferSize);
+        return nullptr;
+    }
+    struct asg_context context = asg_context_attach(blobAddr, bufferPtr, hostBufferSize);
 
     struct address_space_ops ops = {
         .open = virtgpu_address_space_open,
