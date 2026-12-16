@@ -286,6 +286,29 @@ specific entries.
             <proto><type>void</type> <name>vkSetDebugMetadataAsyncGOOGLE</name></proto>
             <param>const <type>VkDebugMetadataGOOGLE</type>* <name>pDebugMetadata</name></param>
         </command>
+        <command>
+            <proto><type>void</type> <name>vkResetFencesAsyncGOOGLE</name></proto>
+            <param><type>VkDevice</type> <name>device</name></param>
+            <param><type>uint32_t</type> <name>fenceCount</name></param>
+            <param len="fenceCount">const <type>VkFence</type>* <name>pFences</name></param>
+        </command>
+        <command>
+            <proto><type>void</type> <name>vkResetCommandPoolAsyncGOOGLE</name></proto>
+            <param><type>VkDevice</type> <name>device</name></param>
+            <param><type>VkCommandPool</type> <name>commandPool</name></param>
+            <param optional="true"><type>VkCommandPoolResetFlags</type> <name>flags</name></param>
+        </command>
+        <command>
+            <proto><type>void</type> <name>vkResetDescriptorPoolAsyncGOOGLE</name></proto>
+            <param><type>VkDevice</type> <name>device</name></param>
+            <param><type>VkDescriptorPool</type> <name>descriptorPool</name></param>
+            <param optional="true"><type>VkDescriptorPoolResetFlags</type> <name>flags</name></param>
+        </command>
+        <command>
+            <proto><type>void</type> <name>vkResetEventAsyncGOOGLE</name></proto>
+            <param><type>VkDevice</type> <name>device</name></param>
+            <param><type>VkEvent</type> <name>event</name></param>
+        </command>
     </commands>
     <extensions comment="Vulkan extension interface definitions">
         <extension name="VK_ANDROID_native_buffer" supported="vulkan"/>
@@ -337,6 +360,10 @@ specific entries.
                 <command name="vkGetSemaphoreGOOGLE"/>
                 <command name="vkTraceAsyncGOOGLE"/>
                 <command name="vkSetDebugMetadataAsyncGOOGLE"/>
+                <command name="vkResetFencesAsyncGOOGLE"/>
+                <command name="vkResetCommandPoolAsyncGOOGLE"/>
+                <command name="vkResetDescriptorPoolAsyncGOOGLE"/>
+                <command name="vkResetEventAsyncGOOGLE"/>
             </require>
         </extension>
     </extensions>

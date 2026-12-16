@@ -108,6 +108,8 @@ struct vulkanCapset {
     uint32_t vulkanBatchedDescriptorSetUpdate;
     uint32_t hasTraceAsyncCommand;
     uint32_t hasSetMetadataCommand;
+    uint32_t hasGuestCapabilities;
+    uint32_t hasAsyncResets;
 };
 
 struct magmaCapset {

@@ -5317,6 +5317,27 @@ void ResourceTracker::on_vkDestroyFence(void* context, VkDevice device, VkFence 
     enc->vkDestroyFence(device, fence, pAllocator, true /* do lock */);
 }
 
+bool ResourceTracker::canAsyncResetFences(uint32_t fenceCount, const VkFence* pFences) {
+    if (!supportsAsyncResets()) {
+        return false;
+    }
+    if (!fenceCount || !pFences) {
+        return true;
+    }
+    // External SYNC_FD fences replace their boxed host VkFence handle inside
+    // host on_vkResetFences(); keep them synchronous so subsequent cross-channel
+    // GFXSTREAM_CREATE_EXPORT_SYNC_VK ioctls cannot observe the pre-reset handle.
+    std::lock_guard<std::recursive_mutex> lock(mLock);
+    for (uint32_t i = 0; i < fenceCount; ++i) {
+        if (pFences[i] == VK_NULL_HANDLE) continue;
+        auto it = info_VkFence.find(pFences[i]);
+        if (it != info_VkFence.end() && it->second.external) {
+            return false;
+        }
+    }
+    return true;
+}
+
 VkResult ResourceTracker::on_vkResetFences(void* context, VkResult, VkDevice device,
                                            uint32_t fenceCount, const VkFence* pFences) {
 #if defined(LINUX_GUEST_BUILD)

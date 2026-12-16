@@ -591,6 +591,8 @@ class ResourceTracker {
     void setThreadingCallbacks(const ThreadingCallbacks& callbacks);
     bool hostSupportsVulkan() const;
     bool usingDirectMapping() const;
+    bool supportsAsyncResets() const { return mCaps.vulkanCapset.hasAsyncResets != 0; }
+    bool canAsyncResetFences(uint32_t fenceCount, const VkFence* pFences);
     uint32_t getStreamFeatures() const;
     VkDevice getDevice(VkCommandBuffer commandBuffer) const;
     void addToCommandPool(VkCommandPool commandPool, uint32_t commandBufferCount,

@@ -88,6 +88,13 @@ ENCODER_EXPLICIT_FLUSHED_APIS = [
     "vkDestroyDevice",
 ]
 
+ASYNC_RESET_APIS = {
+    "vkResetFences": ("OP_vkResetFencesAsyncGOOGLE", "sResourceTracker->canAsyncResetFences(local_fenceCount, local_pFences)"),
+    "vkResetCommandPool": ("OP_vkResetCommandPoolAsyncGOOGLE", "sResourceTracker->supportsAsyncResets()"),
+    "vkResetDescriptorPool": ("OP_vkResetDescriptorPoolAsyncGOOGLE", "sResourceTracker->supportsAsyncResets()"),
+    "vkResetEvent": ("OP_vkResetEventAsyncGOOGLE", "sResourceTracker->supportsAsyncResets()"),
+}
+
 SUCCESS_RET_TYPES = {
     "VkResult" : "VK_SUCCESS",
     "void" : None,
@@ -377,7 +384,12 @@ def emit_parameter_encode_write_packet_info(typeInfo, api, cgen):
 
     cgen.stmt("uint8_t* streamPtr = %s->reserve(packetSize_%s)" % (STREAM, api.name))
     cgen.stmt("uint8_t** streamPtrPtr = &streamPtr")
-    cgen.stmt("uint32_t opcode_%s = OP_%s" % (api.name, api.name))
+    if api.name in ASYNC_RESET_APIS:
+        asyncOp, asyncCond = ASYNC_RESET_APIS[api.name]
+        cgen.stmt("const bool asyncReset = %s" % asyncCond)
+        cgen.stmt("uint32_t opcode_%s = asyncReset ? %s : OP_%s" % (api.name, asyncOp, api.name))
+    else:
+        cgen.stmt("uint32_t opcode_%s = OP_%s" % (api.name, api.name))
 
     if doSeqno:
         cgen.stmt("uint32_t seqno; if (queueSubmitWithCommandsEnabled) seqno = ResourceTracker::nextSeqno()")
@@ -446,9 +458,19 @@ def emit_return_unmarshal(typeInfo, api, cgen):
         return
 
     retVar = api.getRetVarExpr()
-    cgen.stmt("%s %s = (%s)0" % (retType, retVar, retType))
-    cgen.stmt("%s->read(&%s, %s)" % \
-              (STREAM, retVar, cgen.sizeofExpr(api.retType)))
+    if api.name in ASYNC_RESET_APIS:
+        cgen.stmt("%s %s = VK_SUCCESS" % (retType, retVar))
+        cgen.beginIf("asyncReset")
+        cgen.stmt("%s->flush()" % STREAM)
+        cgen.endIf()
+        cgen.beginElse()
+        cgen.stmt("%s->read(&%s, %s)" % \
+                  (STREAM, retVar, cgen.sizeofExpr(api.retType)))
+        cgen.endElse()
+    else:
+        cgen.stmt("%s %s = (%s)0" % (retType, retVar, retType))
+        cgen.stmt("%s->read(&%s, %s)" % \
+                  (STREAM, retVar, cgen.sizeofExpr(api.retType)))
 
 def emit_return(typeInfo, api, cgen):
     if api.getRetTypeExpr() == "void":

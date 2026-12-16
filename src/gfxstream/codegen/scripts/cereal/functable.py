@@ -185,6 +185,10 @@ NON_AUTOGEN_ENTRYPOINTS = [
     "vkGetSemaphoreGOOGLE",
     "vkTraceAsyncGOOGLE",
     "vkSetDebugMetadataAsyncGOOGLE",
+    "vkResetFencesAsyncGOOGLE",
+    "vkResetCommandPoolAsyncGOOGLE",
+    "vkResetDescriptorPoolAsyncGOOGLE",
+    "vkResetEventAsyncGOOGLE",
 ]
 
 # Handles that need to be translated to/from their corresponding gfxstream object types
