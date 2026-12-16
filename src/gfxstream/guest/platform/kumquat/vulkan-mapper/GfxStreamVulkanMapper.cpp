@@ -223,19 +223,19 @@ GfxStreamVulkanMapper* GfxStreamVulkanMapper::getInstance(std::optional<DeviceId
         // testing, VK_DRIVER_FILES shouldn't be defined.  For deqp-vk, this is
         // useful, but not safe for multi-threaded tests.  For now, since this is only
         // used for end2end tests, we should be good.
-        char* driver = os_get_option_dup(VK_DRIVER_FILES);
+        // char* driver = os_get_option_dup(VK_DRIVER_FILES);
 
-        os_unset_option(VK_DRIVER_FILES);
+        // os_unset_option(VK_DRIVER_FILES);
         sVkMapper = std::make_unique<GfxStreamVulkanMapper>();
         if (!sVkMapper->initialize(*deviceIdOpt)) {
             sVkMapper = nullptr;
             return nullptr;
         }
 
-        if (driver) {
-            os_set_option(VK_DRIVER_FILES, driver, true);
-        }
-        free(driver);
+        // if (driver) {
+        //     os_set_option(VK_DRIVER_FILES, driver, true);
+        // }
+        // free(driver);
     }
 
     return sVkMapper.get();
