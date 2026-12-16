@@ -5164,6 +5164,7 @@ VkResult ResourceTracker::on_vkResetFences(void* context, VkResult, VkDevice dev
         hostFences = heapFences.data();
     }
     uint32_t hostFenceCount = 0;
+    bool hasExternalFence = false;
     for (uint32_t i = 0; i < fenceCount; ++i) {
         if (pFences[i] == VK_NULL_HANDLE) continue;
         VK_FROM_HANDLE(gfxstream_vk_fence, gfxstream_fence, pFences[i]);
@@ -5175,15 +5176,19 @@ VkResult ResourceTracker::on_vkResetFences(void* context, VkResult, VkDevice dev
                 vk_fence_reset_temporary(&gfxstream_device->base, &gfxstream_fence->base);
             }
 #endif
+            if (gfxstream_fence->external) {
+                hasExternalFence = true;
+            }
             hostFences[hostFenceCount++] = pFences[i];
         }
     }
     if (!hostFenceCount) return VK_SUCCESS;
 
     VkResult res = VK_SUCCESS;
-    if (supportsAsyncResets()) {
+    if (supportsAsyncResets() && !hasExternalFence) {
         // vkResetFences() can only fail with out of memory errors: skip the host round trip for
-        // the result.
+        // the result. External SYNC_FD fences stay synchronous so host boxed-handle replacement
+        // completes before subsequent cross-channel GFXSTREAM_CREATE_EXPORT_SYNC_VK ioctls.
         enc->vkResetFencesAsyncGOOGLE(device, hostFenceCount, hostFences, true /* do lock */);
     } else {
         res = enc->vkResetFences(device, hostFenceCount, hostFences, true /* do lock */);
