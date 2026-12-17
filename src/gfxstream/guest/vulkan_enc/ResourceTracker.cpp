@@ -933,14 +933,86 @@ static VkResult createFence(VkDevice device, uint64_t hostFenceHandle, int64_t& 
 }
 
 #if defined(LINUX_GUEST_BUILD)
+static VkResult signalDrmSyncobjsLocally(
+    int drmFd, const std::vector<struct drm_virtgpu_execbuffer_syncobj>& outSyncobjs) {
+    std::vector<uint32_t> binHandles;
+    std::vector<uint32_t> tlHandles;
+    std::vector<uint64_t> tlPoints;
+    for (const auto& s : outSyncobjs) {
+        if (s.point == 0) {
+            binHandles.push_back(s.handle);
+        } else {
+            tlHandles.push_back(s.handle);
+            tlPoints.push_back(s.point);
+        }
+    }
+    if (!binHandles.empty()) {
+        struct drm_syncobj_array sig = {};
+        sig.handles = reinterpret_cast<uintptr_t>(binHandles.data());
+        sig.count_handles = static_cast<uint32_t>(binHandles.size());
+        if (drmIoctlRetry(drmFd, DRM_IOCTL_SYNCOBJ_SIGNAL, &sig) < 0) {
+            mesa_loge("%s: DRM_IOCTL_SYNCOBJ_SIGNAL failed: %s", __func__, strerror(errno));
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    }
+    if (!tlHandles.empty()) {
+        struct drm_syncobj_timeline_array sig = {};
+        sig.handles = reinterpret_cast<uintptr_t>(tlHandles.data());
+        sig.points = reinterpret_cast<uintptr_t>(tlPoints.data());
+        sig.count_handles = static_cast<uint32_t>(tlHandles.size());
+        if (drmIoctlRetry(drmFd, DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL, &sig) < 0) {
+            mesa_loge("%s: DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL failed: %s", __func__,
+                      strerror(errno));
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    }
+    return VK_SUCCESS;
+}
+
 static VkResult exportSyncVkToSyncobjs(
-    VkDevice device, uint64_t hostFenceHandle,
+    VkEncoder* enc, VkDevice device, VkFence fence, bool allowShareableOut,
     const std::vector<struct drm_virtgpu_execbuffer_syncobj>& outSyncobjs) {
     int drmFd = getVirtGpuDrmFd();
     if (drmFd < 0) return VK_ERROR_OUT_OF_HOST_MEMORY;
 
+    if (allowShareableOut) {
+        VkFenceGetFdInfoKHR getFdInfo = {};
+        getFdInfo.sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR;
+        getFdInfo.fence = fence;
+        getFdInfo.handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
+        int syncId = -1;
+        VkResult fdRes = enc->vkGetFenceFdKHR(device, &getFdInfo, &syncId, true /* do lock */);
+        if (fdRes == VK_SUCCESS) {
+            if (syncId == 0) {
+                return signalDrmSyncobjsLocally(drmFd, outSyncobjs);
+            }
+            if (syncId > 0) {
+                struct gfxstreamAcquireSync acquireSync = {};
+                acquireSync.hdr.opCode = GFXSTREAM_ACQUIRE_SYNC;
+                acquireSync.syncId = static_cast<uint64_t>(syncId);
+
+                struct drm_virtgpu_execbuffer exec = {};
+                exec.flags = VIRTGPU_EXECBUF_RING_IDX | kShareableOut;
+                exec.size = sizeof(acquireSync);
+                exec.command = reinterpret_cast<uintptr_t>(&acquireSync);
+                exec.ring_idx = 0;
+                exec.syncobj_stride = sizeof(struct drm_virtgpu_execbuffer_syncobj);
+                exec.num_out_syncobjs = static_cast<uint32_t>(outSyncobjs.size());
+                exec.out_syncobjs = reinterpret_cast<uintptr_t>(outSyncobjs.data());
+
+                if (drmIoctlRetry(drmFd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) < 0) {
+                    mesa_loge("%s: DRM_IOCTL_VIRTGPU_EXECBUFFER(acquireSync=%d) failed: %s",
+                              __func__, syncId, strerror(errno));
+                    return VK_ERROR_OUT_OF_HOST_MEMORY;
+                }
+                return VK_SUCCESS;
+            }
+        }
+    }
+
     struct gfxstreamCreateExportSyncVK exportSync = {};
     uint64_t hostDeviceHandle = gfxstream_vk_device_to_host_u64(device);
+    uint64_t hostFenceHandle = gfxstream_vk_fence_to_host_u64(fence);
     exportSync.hdr.opCode = GFXSTREAM_CREATE_EXPORT_SYNC_VK;
     exportSync.deviceHandleLo = static_cast<uint32_t>(hostDeviceHandle);
     exportSync.deviceHandleHi = static_cast<uint32_t>(hostDeviceHandle >> 32);
@@ -5505,12 +5577,31 @@ VkResult ResourceTracker::on_vkGetFenceFdKHR(void* context, VkResult, VkDevice d
         }
 
         if (mFeatureInfo.hasVirtioGpuNativeSync) {
-            VkResult result;
-            int64_t osHandle;
-            uint64_t hostFenceHandle = gfxstream_vk_fence_to_host_u64(pGetFdInfo->fence);
-
-            result = createFence(device, hostFenceHandle, osHandle);
-            if (result != VK_SUCCESS) return result;
+            VkResult result = VK_ERROR_FEATURE_NOT_PRESENT;
+            int64_t osHandle = -1;
+            if (mCaps.params[kParamFencePassing]) {
+                VkEncoder* enc = (VkEncoder*)context;
+                int syncId = -1;
+                VkResult fdRes =
+                    enc->vkGetFenceFdKHR(device, pGetFdInfo, &syncId, true /* do lock */);
+                if (fdRes == VK_SUCCESS) {
+                    if (syncId == 0) {
+                        // Already signaled on host; temporary transference reset the host fence.
+                        *pFd = -1;
+                        info.syncFd.reset();
+                        return VK_SUCCESS;
+                    }
+                    if (syncId > 0) {
+                        result = acquireSync(static_cast<uint64_t>(syncId), osHandle);
+                        if (result != VK_SUCCESS) return result;
+                    }
+                }
+            }
+            if (result != VK_SUCCESS) {
+                uint64_t hostFenceHandle = gfxstream_vk_fence_to_host_u64(pGetFdInfo->fence);
+                result = createFence(device, hostFenceHandle, osHandle);
+                if (result != VK_SUCCESS) return result;
+            }
 
             *pFd = osHandle;
         } else {
@@ -7765,7 +7856,8 @@ VkResult ResourceTracker::on_vkQueueSubmitTemplate(void* context, VkResult input
                 doneSpec.handle = slot.doneSyncobj;
                 batchOutSyncobjs[i].push_back(doneSpec);
                 input_result = exportSyncVkToSyncobjs(
-                    vkDev, gfxstream_vk_fence_to_host_u64(slot.fence), batchOutSyncobjs[i]);
+                    enc, vkDev, slot.fence, mCaps.params[kParamFencePassing] != 0,
+                    batchOutSyncobjs[i]);
                 if (input_result != VK_SUCCESS) {
                     enc->vkWaitForFences(vkDev, 1, &slot.fence, VK_TRUE, UINT64_MAX,
                                          true /* do lock */);
