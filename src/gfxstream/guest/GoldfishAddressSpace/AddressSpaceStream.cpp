@@ -590,9 +590,22 @@ int AddressSpaceStream::type1Write(uint32_t bufferOffset, size_t size) {
 
 void AddressSpaceStream::backoff() {
     static constexpr uint64_t kSpinPauseIters = 64;
-    static constexpr uint64_t kYieldBudgetNs = 2000000ULL;
+    // Stay in pure userspace spin across typical synchronous GLES/RC/Vk host
+    // replies (50-400 us on mobile GPUs) because guest usleep(50) under gVisor
+    // on Android sleeps ~600-1700 us. Beyond 500 us, sleep exponentially to
+    // avoid burning CPU on long GPU stalls or shader compiles.
+    static constexpr uint64_t kUserspaceSpinBudgetNs = 500000ULL;
     static constexpr uint64_t kMaxSleepUs = 1000;
     ++m_backoffIters;
+
+    if (m_backoffStartNs == UINT64_MAX) {
+        usleep(static_cast<useconds_t>(m_backoffFactor));
+        if ((m_backoffIters & 3U) == 0 && m_backoffFactor < kMaxSleepUs) {
+            m_backoffFactor <<= 1;
+            if (m_backoffFactor > kMaxSleepUs) m_backoffFactor = kMaxSleepUs;
+        }
+        return;
+    }
 
     if (m_backoffIters <= kSpinPauseIters) {
 #ifdef __x86_64__
@@ -600,15 +613,6 @@ void AddressSpaceStream::backoff() {
 #elif defined(__aarch64__)
         asm volatile("yield" ::: "memory");
 #endif
-        return;
-    }
-
-    if (m_backoffStartNs == UINT64_MAX) {
-        usleep(static_cast<useconds_t>(m_backoffFactor));
-        if ((m_backoffIters & 7U) == 0 && m_backoffFactor < kMaxSleepUs) {
-            m_backoffFactor <<= 1;
-            if (m_backoffFactor > kMaxSleepUs) m_backoffFactor = kMaxSleepUs;
-        }
         return;
     }
 
@@ -622,11 +626,17 @@ void AddressSpaceStream::backoff() {
         clock_gettime(CLOCK_MONOTONIC, &ts);
         const uint64_t nowNs =
             static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
-        if (nowNs >= m_backoffStartNs && (nowNs - m_backoffStartNs) >= kYieldBudgetNs) {
+        if (nowNs >= m_backoffStartNs && (nowNs - m_backoffStartNs) >= kUserspaceSpinBudgetNs) {
             m_backoffStartNs = UINT64_MAX;
+            usleep(static_cast<useconds_t>(m_backoffFactor));
+            return;
         }
     }
-    sched_yield();
+#ifdef __x86_64__
+    _mm_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield" ::: "memory");
+#endif
 }
 
 void AddressSpaceStream::resetBackoff() {
