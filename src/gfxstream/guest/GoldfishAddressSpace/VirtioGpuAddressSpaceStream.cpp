@@ -152,6 +152,7 @@ AddressSpaceStream* createVirtioGpuAddressSpaceStream(enum VirtGpuCapset capset)
         new AddressSpaceStream((address_space_handle_t)(-1), 1, context, 0, 0, ops);
 
     res->setMapping(blobMapping);
+    res->setBlob(blob);
     res->setResourceId(contextCreate.resourceId);
     return res;
 }
