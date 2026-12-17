@@ -31,6 +31,8 @@ class AddressSpaceStream : public IOStream {
 
     void setMapping(VirtGpuResourceMappingPtr mapping) { m_mapping = mapping; }
 
+    void setBlob(VirtGpuResourcePtr blob) { m_blob = blob; }
+
     void setResourceId(uint32_t id) { m_resourceId = id; }
 
    private:
@@ -47,10 +49,14 @@ class AddressSpaceStream : public IOStream {
     void ensureType3Finished();
     int type1Write(uint32_t offset, size_t size);
 
-    void backoff();
+    template <typename Pred>
+    void backoffWait(Pred&& isReady);
+    template <typename Pred>
+    void blockForHost(Pred&& isReady);
     void resetBackoff();
 
     VirtGpuResourceMappingPtr m_mapping = nullptr;
+    VirtGpuResourcePtr m_blob = nullptr;
     struct address_space_ops m_ops;
 
     unsigned char* m_tmpBuf;

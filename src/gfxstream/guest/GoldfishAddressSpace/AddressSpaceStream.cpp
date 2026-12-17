@@ -229,10 +229,7 @@ int AddressSpaceStream::writeFully(const void* buf, size_t size) {
             return -1;
         }
         memcpy(dst, buf, size);
-        // Commit immediately so callers that invoke writeFullyAsync() without a
-        // trailing flush() (e.g. vkQueueFlushCommandsGOOGLE) cannot strand packets
-        // in IOStream's local buffer and deadlock cross-thread seqno ordering.
-        return flush() < 0 ? -1 : 0;
+        return 0;
     }
     if (flush() < 0) {
         return -1;
@@ -256,7 +253,7 @@ int AddressSpaceStream::writeFullyLarge(const void* buf, size_t size) {
     __atomic_store_n(&m_context.ring_config->transfer_mode, 3, __ATOMIC_RELEASE);
 
     size_t sent = 0;
-    size_t preferredChunkSize = m_writeBufferSize / 4;
+    size_t preferredChunkSize = m_writeBufferSize / 2;
     size_t chunkSize = size < preferredChunkSize ? size : preferredChunkSize;
     const uint8_t* bufferBytes = (const uint8_t*)buf;
 
@@ -274,7 +271,11 @@ int AddressSpaceStream::writeFullyLarge(const void* buf, size_t size) {
             if (isInError() || isHostExited()) {
                 return -1;
             }
-            backoff();
+            backoffWait([this, sendThisTime]() {
+                return ring_buffer_view_can_write(m_context.to_host_large_xfer.ring,
+                                                  &m_context.to_host_large_xfer.view,
+                                                  static_cast<uint32_t>(sendThisTime));
+            });
             continue;
         }
 
@@ -351,7 +352,11 @@ int AddressSpaceStream::writeFullyAsync(const void* buf, size_t size) {
             if (isInError() || isHostExited()) {
                 return -1;
             }
-            backoff();
+            backoffWait([this, sendThisTime]() {
+                return ring_buffer_view_can_write(m_context.to_host_large_xfer.ring,
+                                                  &m_context.to_host_large_xfer.view,
+                                                  static_cast<uint32_t>(sendThisTime));
+            });
             continue;
         }
 
@@ -404,8 +409,16 @@ bool AddressSpaceStream::isHostExited() const {
 }
 
 void AddressSpaceStream::maybeNotifyHost() {
-    if (ASG_HOST_STATE_NEED_NOTIFY ==
-        __atomic_load_n(m_context.host_state, __ATOMIC_SEQ_CST)) {
+    // Dekker SEQ_CST pair with RingStream::readRaw() NEED_NOTIFY store:
+    // read-only check keeps the shared cache line clean on the fast path, then
+    // atomically claims NEED_NOTIFY -> CAN_CONSUME to send at most one ping.
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__atomic_load_n(m_context.host_state, __ATOMIC_ACQUIRE) != ASG_HOST_STATE_NEED_NOTIFY) {
+        return;
+    }
+    asg_host_state expected = ASG_HOST_STATE_NEED_NOTIFY;
+    if (__atomic_compare_exchange_n(m_context.host_state, &expected, ASG_HOST_STATE_CAN_CONSUME,
+                                    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         notifyAvailable();
     }
 }
@@ -429,7 +442,10 @@ ssize_t AddressSpaceStream::speculativeRead(unsigned char* readBuffer, size_t tr
 
         if (!readAvail) {
             maybeNotifyHost();
-            backoff();
+            backoffWait([this]() {
+                return ring_buffer_available_read(m_context.from_host_large_xfer.ring,
+                                                  &m_context.from_host_large_xfer.view) > 0;
+            });
             continue;
         }
 
@@ -477,7 +493,9 @@ void AddressSpaceStream::ensureConsumerFinishing() {
             break;
         }
         maybeNotifyHost();
-        backoff();
+        backoffWait([this, currAvailRead]() {
+            return ring_buffer_available_read(m_context.to_host, 0) != currAvailRead;
+        });
         uint32_t nextAvailRead = ring_buffer_available_read(m_context.to_host, 0);
 
         if (nextAvailRead != currAvailRead) {
@@ -496,7 +514,7 @@ void AddressSpaceStream::ensureType1Finished() {
             return;
         }
         maybeNotifyHost();
-        backoff();
+        backoffWait([this]() { return ring_buffer_available_read(m_context.to_host, 0) == 0; });
         currAvailRead = ring_buffer_available_read(m_context.to_host, 0);
     }
     resetBackoff();
@@ -511,7 +529,10 @@ void AddressSpaceStream::ensureType3Finished() {
             return;
         }
         maybeNotifyHost();
-        backoff();
+        backoffWait([this]() {
+            return ring_buffer_available_read(m_context.to_host_large_xfer.ring,
+                                              &m_context.to_host_large_xfer.view) == 0;
+        });
         availReadLarge = ring_buffer_available_read(m_context.to_host_large_xfer.ring,
                                                     &m_context.to_host_large_xfer.view);
     }
@@ -545,7 +566,9 @@ int AddressSpaceStream::type1Write(uint32_t bufferOffset, size_t size) {
             return -1;
         }
         maybeNotifyHost();
-        backoff();
+        backoffWait([this, maxOutstanding, sizeForRing]() {
+            return ring_buffer_available_read(m_context.to_host, 0) < maxOutstanding * sizeForRing;
+        });
         ringAvailReadNow = ring_buffer_available_read(m_context.to_host, 0);
     }
     resetBackoff();
@@ -560,7 +583,9 @@ int AddressSpaceStream::type1Write(uint32_t bufferOffset, size_t size) {
             if (isInError() || isHostExited()) {
                 return -1;
             }
-            backoff();
+            backoffWait([this, need = static_cast<uint32_t>(sizeForRing - sent)]() {
+                return ring_buffer_can_write(m_context.to_host, need);
+            });
             continue;
         }
 
@@ -588,22 +613,42 @@ int AddressSpaceStream::type1Write(uint32_t bufferOffset, size_t size) {
     return 0;
 }
 
-void AddressSpaceStream::backoff() {
-    static constexpr uint64_t kSpinPauseIters = 64;
-    // Stay in pure userspace spin across typical synchronous GLES/RC/Vk host
-    // replies (50-400 us on mobile GPUs) because guest usleep(50) under gVisor
-    // on Android sleeps ~600-1700 us. Beyond 500 us, sleep exponentially to
-    // avoid burning CPU on long GPU stalls or shader compiles.
-    static constexpr uint64_t kUserspaceSpinBudgetNs = 500000ULL;
+template <typename Pred>
+void AddressSpaceStream::blockForHost(Pred&& isReady) {
+    if (m_blob) {
+        // Dekker SEQ_CST handshake paired with RingStream::maybeNotifyGuest():
+        // publish NEED_NOTIFY before rechecking the shared ring condition.
+        __atomic_store_n(m_context.guest_state, ASG_GUEST_STATE_NEED_NOTIFY, __ATOMIC_SEQ_CST);
+        if (isReady() || isInError() || isHostExited()) {
+            __atomic_store_n(m_context.guest_state, ASG_GUEST_STATE_ACTIVE, __ATOMIC_RELEASE);
+            return;
+        }
+        maybeNotifyHost();
+        const int rc = m_blob->waitAsgEvent();
+        __atomic_store_n(m_context.guest_state, ASG_GUEST_STATE_ACTIVE, __ATOMIC_RELEASE);
+        if (rc == 0) {
+            return;
+        }
+    }
     static constexpr uint64_t kMaxSleepUs = 1000;
+    usleep(static_cast<useconds_t>(m_backoffFactor));
+    if ((m_backoffIters & 3U) == 0 && m_backoffFactor < kMaxSleepUs) {
+        m_backoffFactor <<= 1;
+        if (m_backoffFactor > kMaxSleepUs) m_backoffFactor = kMaxSleepUs;
+    }
+}
+
+template <typename Pred>
+void AddressSpaceStream::backoffWait(Pred&& isReady) {
+    static constexpr uint64_t kSpinPauseIters = 64;
+    // Spin briefly across fast synchronous host replies (<500 us) to avoid
+    // syscalls and EAS big-core drops on short GLES/Vk frames, then block on
+    // the persistent host-signaled ASG eventfd instead of polling with usleep(50).
+    static constexpr uint64_t kUserspaceSpinBudgetNs = 500000ULL;
     ++m_backoffIters;
 
     if (m_backoffStartNs == UINT64_MAX) {
-        usleep(static_cast<useconds_t>(m_backoffFactor));
-        if ((m_backoffIters & 3U) == 0 && m_backoffFactor < kMaxSleepUs) {
-            m_backoffFactor <<= 1;
-            if (m_backoffFactor > kMaxSleepUs) m_backoffFactor = kMaxSleepUs;
-        }
+        blockForHost(isReady);
         return;
     }
 
@@ -628,7 +673,7 @@ void AddressSpaceStream::backoff() {
             static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
         if (nowNs >= m_backoffStartNs && (nowNs - m_backoffStartNs) >= kUserspaceSpinBudgetNs) {
             m_backoffStartNs = UINT64_MAX;
-            usleep(static_cast<useconds_t>(m_backoffFactor));
+            blockForHost(isReady);
             return;
         }
     }

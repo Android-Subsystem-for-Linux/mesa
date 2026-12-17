@@ -150,6 +150,7 @@ class VirtGpuResource {
     virtual uint32_t getBlobHandle() const = 0;
     virtual uint64_t getSize() const = 0;
     virtual int wait() = 0;
+    virtual int waitAsgEvent() { return -1; }
 
     virtual VirtGpuResourceMappingPtr createMapping(void) = 0;
     virtual int exportBlob(struct VirtGpuExternalHandle& handle) = 0;

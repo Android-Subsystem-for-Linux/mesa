@@ -152,6 +152,18 @@ int DrmVirtGpuResource::wait() {
     return 0;
 }
 
+int DrmVirtGpuResource::waitAsgEvent() {
+    static constexpr uint32_t kVirtGpuWaitAsgEvent = 0x02;
+    struct drm_virtgpu_3d_wait wait_3d = {};
+    wait_3d.handle = mBlobHandle;
+    wait_3d.flags = kVirtGpuWaitAsgEvent;
+    int ret;
+    do {
+        ret = drmIoctl(mDeviceHandle, DRM_IOCTL_VIRTGPU_WAIT, &wait_3d);
+    } while (ret < 0 && errno == EINTR);
+    return ret;
+}
+
 int DrmVirtGpuResource::transferToHost(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     int ret;
     struct drm_virtgpu_3d_transfer_to_host xfer = {0};
